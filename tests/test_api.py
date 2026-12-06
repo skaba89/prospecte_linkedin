@@ -190,9 +190,10 @@ if s != 201:
     sys.exit(1)
 isolated_tid = isolated["id"]
 isolated_path = f"/api/tenants/{isolated_tid}/crm/contacts"
-s, private_contact = call("POST", isolated_path, ptok, {"first_name": "Isolation", "email": "isolation-v03@example.test"})
+s, private_contact = call("POST", isolated_path, ptok, {"first_name": "Isolation", "email": "isolation-v03@example.com"})
 ck(s, 201, "second owner creates private contact")
 if s != 201:
+    print("Contact creation error:", private_contact)
     sys.exit(1)
 private_id = private_contact["id"]
 ck(call("GET", isolated_path, tok)[0], 403, "first owner cannot list second tenant")
@@ -205,7 +206,7 @@ ck(s, 200, "private contact still accessible to owner")
 ck(preserved.get("first_name"), "Isolation", "private contact unchanged")
 s, export, _ = call_download("/api/tenants/tnt-demo/crm/contacts/export", tok)
 ck(s, 200, "own tenant export available")
-ck(b"isolation-v03@example.test" in export, False, "foreign contact absent from CSV")
+ck(b"isolation-v03@example.com" in export, False, "foreign contact absent from CSV")
 ck(call("DELETE", f"/api/tenants/{isolated_tid}", ptok)[0], 200, "remove isolated test tenant")
 
 print("=== 15. wrong password → 401 ===")
