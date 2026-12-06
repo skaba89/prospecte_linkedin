@@ -14,8 +14,7 @@ Couvre (par lecture des sources + introspection, pas de serveur) :
     sur toutes, audit log (webhook.create/update/delete/retry), _validate_events anti-injection.
   - main.py : webhooks.router enregistré dans le tuple.
   - Hooks emit_event : crm.py (contact.created, contact.scored, opportunity.created),
-    sequences.py router (sequence.enrolled), services/sequences.py (sequence.step_completed x2
-    process_due + process_sequence), notifications.py (email.sent conditionnel sur ok).
+    sequences.py router (sequence.enrolled), services/sequences.py (sequence.step_completed dans le traitement partagé), notifications.py (email.sent conditionnel sur ok).
   - migration 0008_p18_webhooks : tables webhooks + webhook_deliveries + CASCADE + index status.
   - CI : test_webhooks.py dans static checks.
 """
@@ -139,7 +138,8 @@ ck('event="sequence.enrolled"' in seqr, True, "sequences.py router hook sequence
 
 seqs = read("backend/app/services/sequences.py")
 ck("from .webhooks import emit_event" in seqs, True, "services/sequences.py import emit_event")
-ck(seqs.count('event="sequence.step_completed"'), 2, "services/sequences.py hook sequence.step_completed x2 (process_due + process_sequence)")
+ck(seqs.count('event="sequence.step_completed"'), 1, "hook sequence.step_completed dans le traitement partagé")
+ck(seqs.count('return _process_enrollments('), 2, "les deux points d'entrée utilisent le traitement partagé")
 
 notif = read("backend/app/routers/notifications.py")
 ck("from ..services.webhooks import emit_event" in notif, True, "notifications.py import emit_event")
