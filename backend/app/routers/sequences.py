@@ -309,7 +309,7 @@ def enroll_contact(
     membership=Depends(require_permission("crm.manage")),
 ):
     """Enrôle un contact dans une séquence (P15). current_step_order=1, next_step_at = now + step1.
-    delay_days. 409 si déjà enrollé (active). Audit crm.sequence_enroll."""
+    delay_days. 409 si déjà enrollé (active ou processing). Audit crm.sequence_enroll."""
     seq = db.query(models.EmailSequence).filter_by(tenant_id=tid, id=sid).first()
     if not seq:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Séquence introuvable.")
@@ -318,11 +318,12 @@ def enroll_contact(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Contact introuvable.")
     existing = (
         db.query(models.SequenceEnrollment)
-        .filter_by(sequence_id=sid, contact_id=payload.contact_id, status="active")
+        .filter_by(sequence_id=sid, contact_id=payload.contact_id)
+        .filter(models.SequenceEnrollment.status.in_(("active", "processing")))
         .first()
     )
     if existing:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Contact déjà enrollé (active) dans cette séquence.")
+        raise HTTPException(status.HTTP_409_CONFLICT, "Contact déjà inscrit ou en cours de traitement dans cette séquence.")
     first_step = (
         db.query(models.SequenceStep).filter_by(sequence_id=sid).order_by(models.SequenceStep.step_order.asc()).first()
     )
@@ -425,7 +426,8 @@ def enroll_batch(
     for contact in contacts:
         existing = (
             db.query(models.SequenceEnrollment)
-            .filter_by(sequence_id=sid, contact_id=contact.id, status="active")
+            .filter_by(sequence_id=sid, contact_id=contact.id)
+            .filter(models.SequenceEnrollment.status.in_(("active", "processing")))
             .first()
         )
         if existing:
@@ -517,7 +519,7 @@ def sequence_stats(tid: str, sid: str, db: Session = Depends(get_db), _t: models
     if not seq:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Séquence introuvable.")
     enrs = db.query(models.SequenceEnrollment).filter_by(sequence_id=sid).all()
-    counts = {"active": 0, "completed": 0, "paused": 0, "failed": 0}
+    counts = {"active": 0, "completed": 0, "paused": 0, "failed": 0, "processing": 0}
     for e in enrs:
         if e.status in counts:
             counts[e.status] += 1
@@ -528,4 +530,5 @@ def sequence_stats(tid: str, sid: str, db: Session = Depends(get_db), _t: models
         completed=counts["completed"],
         paused=counts["paused"],
         failed=counts["failed"],
+        processing=counts["processing"],
     )

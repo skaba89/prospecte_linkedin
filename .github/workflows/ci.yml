@@ -403,6 +403,11 @@ jobs:
         run: python tests/test_api.py
         env:
           BACKEND_URL: http://127.0.0.1:8000
+      - name: Verify sequence claims against PostgreSQL
+        run: python tests/test_sequence_claims.py
+        env:
+          REVPULSE_ENV: test
+          SEQUENCE_TEST_POSTGRES_URL: postgresql+psycopg2://revpulse:revpulse-test@localhost:5432/revpulse
       - name: Stop API
         if: always()
         run: kill $(cat /tmp/uvicorn.pid) 2>/dev/null || true

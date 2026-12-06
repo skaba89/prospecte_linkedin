@@ -9,7 +9,7 @@ Couvre (par lecture des sources + introspection runtime sur sqlite in-memory) :
   - migration 0013 : ADD COLUMN secret_enc + CREATE TABLE inbound_events.
   - services/webhooks.py : deliver (validate_url + _get_secret + safe_urlopen), deliver_pending
     (with_for_update skip_locked), _get_secret/_store_secret (lazy-migration plaintext→encrypted).
-  - services/sequences.py : process_due_enrollments/process_sequence (with_for_update skip_locked),
+  - services/sequences.py : process_due_enrollments/process_sequence (réservation atomique),
     start_scheduler (overlap guard _sched_lock).
   - services/inbound_webhooks.py : process_inbound event_id dedup (SAVEPOINT + IntegrityError).
   - routers/webhooks.py : validate_url create/update + rotate endpoint + _store_secret.
@@ -98,8 +98,8 @@ ck("with_for_update(skip_locked=True)" in wh_src, True, "deliver_pending : with_
 
 # ─── Source : services/sequences.py (lock + overlap guard) ────────────────────
 seq_src = (ROOT / "backend" / "app" / "services" / "sequences.py").read_text(encoding="utf-8")
-print("\n=== services/sequences.py : with_for_update + overlap guard ===")
-ck(seq_src.count("with_for_update(skip_locked=True)") >= 2, True, "2x with_for_update (process_due + process_sequence)")
+print("\n=== services/sequences.py : réservation atomique + overlap guard ===")
+ck(seq_src.count("return _process_enrollments(") == 2 and '"status": "processing"' in seq_src, True, "réservation commune aux déclenchements manuel et automatique")
 ck("_sched_lock = threading.Lock()" in seq_src, True, "_sched_lock (overlap guard)")
 ck("_sched_lock.acquire(blocking=False)" in seq_src, True, "overlap guard : acquire non-bloquant")
 

@@ -553,7 +553,7 @@ class SequenceEnrollment(Base):
     sequence_id = Column(String, ForeignKey("email_sequences.id", ondelete="CASCADE"), nullable=False, index=True)
     contact_id = Column(String, ForeignKey("contacts.id"), nullable=False, index=True)
     current_step_order = Column(Integer, default=1, nullable=False)
-    status = Column(String, default="active", nullable=False)  # active | completed | paused | failed
+    status = Column(String, default="active", nullable=False)  # active | processing | completed | paused | failed
     enrolled_by_user_id = Column(String, ForeignKey("users.id"), nullable=True)
     enrolled_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     next_step_at = Column(DateTime, default=datetime.utcnow, nullable=False)
