@@ -161,6 +161,10 @@ jobs:
           python tests/test_p84_xlsx_export.py
           python tests/test_p85_crm_xlsx_export.py
           python tests/test_p86_sequence_templates.py
+      - name: Audited recovery of uncertain sequence deliveries
+        run: python tests/test_sequence_recovery.py
+        env:
+          REVPULSE_ENV: test
       - name: Signed unsubscribe link blocks subsequent outreach
         run: python tests/test_unsubscribe.py
         env:
