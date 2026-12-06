@@ -37,8 +37,14 @@ def _smtp_send(msg: EmailMessage) -> tuple[bool, str]:
         return False, f"{type(e).__name__}: {str(e)[:150]}"
 
 
-def send_email(to_email: str, subject: str, body_text: str,
-               body_html: str | None = None, from_name: str | None = None) -> tuple[bool, str]:
+def send_email(
+    to_email: str,
+    subject: str,
+    body_text: str,
+    body_html: str | None = None,
+    from_name: str | None = None,
+    unsubscribe_url: str | None = None,
+) -> tuple[bool, str]:
     """Envoie un e-mail générique (P13 — prospection CRM). Retourne (success, detail).
     From = settings.smtp_from (ou 'Name <from>' si from_name). HTML optionnel (multipart).
     Dry-run si SMTP désactivé. L'appelant crée la ligne Notification selon le résultat."""
@@ -46,6 +52,9 @@ def send_email(to_email: str, subject: str, body_text: str,
     msg["Subject"] = subject
     msg["From"] = f"{from_name} <{settings.smtp_from}>" if from_name else settings.smtp_from
     msg["To"] = to_email
+    if unsubscribe_url:
+        msg["List-Unsubscribe"] = f"<{unsubscribe_url}>"
+        msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
     msg.set_content(body_text)
     if body_html:
         msg.add_alternative(body_html, subtype="html")

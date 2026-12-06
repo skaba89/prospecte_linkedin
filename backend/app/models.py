@@ -445,7 +445,7 @@ class SuppressionList(Base):
     tenant_id = Column(String, ForeignKey("tenants.id"), nullable=False, index=True)
     email = Column(String, nullable=False, index=True)  # normalisé (lowercase+strip)
     reason = Column(String, nullable=False)  # unsubscribe | bounced | complaint
-    source = Column(String, default="manual", nullable=False)  # manual | import
+    source = Column(String, default="manual", nullable=False)  # manual | import | unsubscribe_link
     created_at = Column(DateTime, default=datetime.utcnow)
     __table_args__ = (UniqueConstraint("tenant_id", "email", name="uq_tenant_suppression_email"),)
 
