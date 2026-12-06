@@ -19,8 +19,8 @@ import io
 import logging
 
 import openpyxl
-from openpyxl.styles import Font, PatternFill, Alignment
 from fastapi import APIRouter, Depends, Response
+from openpyxl.styles import Alignment, Font, PatternFill
 from sqlalchemy import extract, func
 from sqlalchemy.orm import Session
 

@@ -50,8 +50,6 @@ def start_server():
     env["REVPULSE_ENV"] = "test"
     env["WEBHOOK_SSRF_ALLOW_PRIVATE"] = "true"
     env["REVPULSE_FRONTEND_DIR"] = str(ROOT / "frontend" / "public")
-    subprocess.run("pkill -f 'uvicorn app.main:app' 2>/dev/null || true", shell=True)
-    subprocess.run("pkill -f 'uvicorn' 2>/dev/null || true", shell=True)
     time.sleep(2)
     subprocess.run(f"rm -f {ROOT}/backend/revpulse_p86.db", shell=True)
     SERVER_PROC = subprocess.Popen(
@@ -86,7 +84,7 @@ def call(method, path, token=None, body=None):
 
 
 def main():
-    if not start_server():
+    if not os.environ.get("BACKEND_URL") and not start_server():
         print("✗ Serveur n'a pas démarré"); sys.exit(1)
     print(f"✓ Serveur démarré sur {URL}\n")
 
@@ -194,7 +192,6 @@ def main():
 
     if SERVER_PROC:
         SERVER_PROC.terminate(); SERVER_PROC.wait(timeout=5)
-    subprocess.run("pkill -f 'uvicorn app.main:app' 2>/dev/null || true", shell=True)
     subprocess.run(f"rm -f {ROOT}/backend/revpulse_p86.db", shell=True)
 
     print(f"\nRESULT: {passed} passed, {failed} failed")

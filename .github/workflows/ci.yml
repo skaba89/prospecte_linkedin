@@ -154,6 +154,13 @@ jobs:
         run: python tests/test_api.py
         env:
           BACKEND_URL: http://127.0.0.1:8000
+      - name: CRM and analytics XLSX exports and sequence templates (P84–P86)
+        env:
+          BACKEND_URL: http://127.0.0.1:8000
+        run: |
+          python tests/test_p84_xlsx_export.py
+          python tests/test_p85_crm_xlsx_export.py
+          python tests/test_p86_sequence_templates.py
       - name: P30 Commercialisation (abonnements + quotas IA + checkout Stripe mock + devises)
         run: python tests/test_p30_billing.py
         env:
