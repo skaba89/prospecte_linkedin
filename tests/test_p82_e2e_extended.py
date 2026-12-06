@@ -13,11 +13,14 @@ ComplÃ¨te test_p31_business_e2e.py (qui couvrait index + crm) sur les 4 pages cÅ
 import os
 import subprocess
 import sys
+import socket
+import tempfile
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
+URL = ""
+TEMP_DB = None
 passed = failed = 0
 SERVER_PROC = None
 JS_ERRORS = []
@@ -32,27 +35,44 @@ def ck(cond, label):
 
 
 def start_server():
-    global SERVER_PROC
+    global SERVER_PROC, URL, TEMP_DB
+    TEMP_DB = tempfile.TemporaryDirectory(prefix="revpulse-p82-")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    URL = f"http://127.0.0.1:{port}"
     env = dict(os.environ)
-    env["REVPULSE_DATABASE_URL"] = "sqlite:///./revpulse_p82.db"
+    env["REVPULSE_DATABASE_URL"] = "sqlite:///" + str(Path(TEMP_DB.name) / "p82.db")
     env["REVPULSE_ENV"] = "test"
     env["WEBHOOK_SSRF_ALLOW_PRIVATE"] = "true"
     env["REVPULSE_FRONTEND_DIR"] = str(ROOT / "frontend" / "public")
-    subprocess.run("pkill -f 'uvicorn app.main:app' 2>/dev/null || true", shell=True)
-    subprocess.run("pkill -f 'uvicorn' 2>/dev/null || true", shell=True)
-    time.sleep(2)
-    subprocess.run(f"rm -f {ROOT}/backend/revpulse_p82.db", shell=True)
     SERVER_PROC = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"],
-        cwd=str(ROOT / "backend"), env=env,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
+        cwd=str(ROOT / "backend"), env=env)
     for _ in range(30):
+        if SERVER_PROC.poll() is not None:
+            return False
         try:
             import urllib.request
-            urllib.request.urlopen(URL + "/", timeout=2); return True
+            with urllib.request.urlopen(URL + "/api/health", timeout=2):
+                return SERVER_PROC.poll() is None
         except Exception:
             time.sleep(1)
     return False
+
+
+def stop_server():
+    try:
+        if SERVER_PROC is not None and SERVER_PROC.poll() is None:
+            SERVER_PROC.terminate()
+            try:
+                SERVER_PROC.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                SERVER_PROC.kill()
+                SERVER_PROC.wait(timeout=5)
+    finally:
+        if TEMP_DB is not None:
+            TEMP_DB.cleanup()
 
 
 def demo_login(page):
@@ -246,13 +266,12 @@ def main():
 
         b.close()
 
-    if SERVER_PROC:
-        SERVER_PROC.terminate(); SERVER_PROC.wait(timeout=5)
-    subprocess.run("pkill -f 'uvicorn app.main:app' 2>/dev/null || true", shell=True)
-
     print(f"\nRESULT: {passed} passed, {failed} failed")
     sys.exit(0 if failed == 0 else 1)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    finally:
+        stop_server()
