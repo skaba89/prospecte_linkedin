@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from app import models
 from app.services import sequences
+from test_sequence_recovery import SequenceRecoveryTest  # noqa: F401
 
 
 class SequenceClaimsTest(unittest.TestCase):
@@ -63,9 +64,11 @@ class SequenceClaimsTest(unittest.TestCase):
                 self.assertEqual(pool.submit(self.process_manual).result(timeout=10)["processed"], 0)
             return True, "Accepted by test SMTP"
 
-        with patch("app.routers.notifications.send_email", side_effect=accept_and_check) as send:
-            with Session(self.engine) as db:
-                self.assertEqual(sequences.process_due_enrollments(db)["completed"], 1)
+        with (
+            patch("app.routers.notifications.send_email", side_effect=accept_and_check) as send,
+            Session(self.engine) as db,
+        ):
+            self.assertEqual(sequences.process_due_enrollments(db)["completed"], 1)
         send.assert_called_once()
 
     def test_restart_after_acceptance_before_saving_progress(self):
