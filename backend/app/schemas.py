@@ -915,7 +915,7 @@ class SequenceEnrollmentOut(BaseModel):
     sequence_id: str
     contact_id: str
     current_step_order: int
-    status: str  # active | completed | paused | failed
+    status: str  # active | processing | completed | paused | failed
     enrolled_by_user_id: str | None = None
     enrolled_at: datetime
     next_step_at: datetime
@@ -943,6 +943,7 @@ class SequenceStats(BaseModel):
     completed: int
     paused: int
     failed: int
+    processing: int = 0
 
 
 # ---- Sequence templates (P86 — bibliothèque réutilisable) ----

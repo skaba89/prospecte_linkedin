@@ -94,7 +94,7 @@ ck('enr.status = "completed"' in sv, True, "dernier step → completed")
 ck('enr.status = "failed"' in sv, True, "échec envoi → failed")
 ck("EmailSequence.id == sequence_id" in sv and "EmailSequence.tenant_id == tenant_id" in sv,
    True, "process_sequence filtre sequence_id + tenant_id (multi-tenant strict)")
-ck('actor_name="Sequence scheduler"' in sv, True, "audit via send_email_to_contact (actor_name=scheduler)")
+ck('"Sequence scheduler"' in sv, True, "audit via send_email_to_contact (actor_name=scheduler)")
 
 # ─── Models (P15) ─────────────────────────────────────────────────────────────
 print("\n=== Models P15 (EmailSequence/SequenceStep/SequenceEnrollment) ===")

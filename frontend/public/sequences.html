@@ -281,7 +281,7 @@ async function showDetail(sid){
   document.getElementById('detail').innerHTML = `
     <div class="card">
       <h3>Détail : ${esc(s.name)} <span class="badge ${s.status}">${esc(s.status)}</span></h3>
-      <div class="seq-meta">Stats : <b>${st.active||0}</b> active · <b>${st.completed||0}</b> completed · <b>${st.failed||0}</b> failed · <b>${st.total_enrollments||0}</b> total</div>
+      <div class="seq-meta">Stats : <b>${st.active||0}</b> active · <b>${st.completed||0}</b> completed · <b>${st.failed||0}</b> failed · <b>${st.processing||0}</b> en traitement ou à vérifier · <b>${st.total_enrollments||0}</b> total</div>
       <label>Enrôler un contact (ID)</label>
       <div class="row">
         <input id="enr-cid" placeholder="ctc_xxx">
