@@ -13,13 +13,17 @@ Audit : chaque envoi tracé (action crm.email_contact). SMTP via mailer.send_ema
 smtp_enabled=false → statut dry_run). Multi-tenant strict (filtrage tenant_id partout).
 """
 
+import html
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi.responses import HTMLResponse
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .. import models, schemas
+from .. import models, schemas, security
 from ..audit import log_audit
 from ..config import settings
 from ..database import get_db
@@ -35,11 +39,102 @@ _log = logging.getLogger("revpulse.notifications")
 
 # Emails synthétiques (sync LinkedIn P12 sans email réel) — pas un destinataire valide.
 _PLACEHOLDER_DOMAINS = ("@linkedin.sync", "@local.revpulse.io")
+_UNSUBSCRIBE_PURPOSE = "email_unsubscribe"
 
 
 def _is_placeholder_email(email: str) -> bool:
     e = (email or "").strip().lower()
     return any(e.endswith(d) for d in _PLACEHOLDER_DOMAINS)
+
+
+def _unsubscribe_url(tenant_id: str, contact: models.Contact) -> str:
+    token = security.jwt.encode(
+        {
+            "purpose": _UNSUBSCRIBE_PURPOSE,
+            "tid": tenant_id,
+            "ctid": contact.id,
+            "email": (contact.email or "").strip().lower(),
+            "exp": datetime.utcnow() + timedelta(days=3650),
+        },
+        settings.jwt_secret,
+        algorithm=settings.jwt_algo,
+    )
+    return f"{settings.app_base_url.rstrip('/')}/api/unsubscribe?{urlencode({'token': token})}"
+
+
+def _unsubscribe_response(title: str, message: str, status_code: int = 200) -> HTMLResponse:
+    return HTMLResponse(
+        "<!doctype html><html lang='fr'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        f"<title>{html.escape(title)}</title></head>"
+        "<body style='margin:0;background:#f5f3ff;font-family:Arial,sans-serif;color:#24163b'>"
+        "<main style='max-width:560px;margin:12vh auto;padding:32px;background:#fff;"
+        "border-radius:16px;box-shadow:0 12px 40px rgba(58,28,92,.12)'>"
+        f"<h1 style='font-size:24px'>{html.escape(title)}</h1>"
+        f"<p style='line-height:1.6'>{html.escape(message)}</p>"
+        "</main></body></html>",
+        status_code=status_code,
+    )
+
+
+@router.get("/unsubscribe", response_class=HTMLResponse)
+@router.post("/unsubscribe", response_class=HTMLResponse)
+def unsubscribe_email(token: str, db: Session = Depends(get_db)):
+    """Désinscription publique signée, idempotente et compatible one-click."""
+    try:
+        claims = security.jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algo])
+    except security.jwt.PyJWTError:
+        return _unsubscribe_response("Lien invalide", "Ce lien de désinscription est invalide ou expiré.", 400)
+    tenant_id = claims.get("tid")
+    contact_id = claims.get("ctid")
+    email = str(claims.get("email") or "").strip().lower()
+    if claims.get("purpose") != _UNSUBSCRIBE_PURPOSE or not tenant_id or not contact_id or not email:
+        return _unsubscribe_response("Lien invalide", "Ce lien de désinscription est incomplet.", 400)
+    tenant = db.get(models.Tenant, tenant_id)
+    contact = db.query(models.Contact).filter_by(id=contact_id, tenant_id=tenant_id, email=email).first()
+    if tenant is None or contact is None:
+        return _unsubscribe_response("Lien invalide", "Ce lien ne correspond plus à un destinataire actif.", 400)
+
+    suppression = db.query(models.SuppressionList).filter_by(tenant_id=tenant_id, email=email).first()
+    if suppression is None:
+        suppression = models.SuppressionList(
+            tenant_id=tenant_id,
+            email=email,
+            reason="unsubscribe",
+            source="unsubscribe_link",
+        )
+        try:
+            with db.begin_nested():
+                db.add(suppression)
+                db.flush()
+        except IntegrityError:
+            suppression = db.query(models.SuppressionList).filter_by(tenant_id=tenant_id, email=email).one()
+    else:
+        suppression.reason = "unsubscribe"
+        suppression.source = "unsubscribe_link"
+    paused = (
+        db.query(models.SequenceEnrollment)
+        .filter_by(contact_id=contact_id, status="active")
+        .update(
+            {"status": "paused", "error_detail": "Désinscription demandée depuis un e-mail."},
+            synchronize_session=False,
+        )
+    )
+    log_audit(
+        db,
+        tenant_id=tenant_id,
+        actor_user_id=None,
+        actor_name="Destinataire",
+        action="crm.suppression.unsubscribe_link",
+        target_type="suppression",
+        target_id=suppression.id,
+        detail={"contact_id": contact_id, "paused_enrollments": paused},
+    )
+    db.commit()
+    return _unsubscribe_response(
+        "Désinscription confirmée",
+        f"L'adresse {email} ne recevra plus les messages de prospection de {tenant.name}.",
+    )
 
 
 @router.get("/tenants/{tid}/notifications/templates", response_model=list[schemas.TemplateInfo])
@@ -174,6 +269,7 @@ def send_email_to_contact(
         comp = db.query(models.Company).filter_by(tenant_id=tid, id=contact.company_id).first()
         company_name = comp.name if comp else ""
     try:
+        unsubscribe_url = _unsubscribe_url(tid, contact)
         subject, body_text, body_html = templates.render(
             template_id,
             contact_name=f"{contact.first_name} {contact.last_name}".strip(),
@@ -182,6 +278,7 @@ def send_email_to_contact(
             sender_name=actor_name,
             topic=contact.title or "",
             custom_message=custom_message,
+            unsubscribe_url=unsubscribe_url,
         )
     except KeyError:
         return schemas.EmailSendResult(
@@ -192,7 +289,14 @@ def send_email_to_contact(
         )
 
     # Envoi SMTP (dry-run si smtp_enabled=false).
-    ok, detail = send_email(email, subject, body_text, body_html, from_name=actor_name)
+    ok, detail = send_email(
+        email,
+        subject,
+        body_text,
+        body_html,
+        from_name=actor_name,
+        unsubscribe_url=unsubscribe_url,
+    )
     notif_status = "sent" if (ok and settings.smtp_enabled) else ("dry_run" if ok else "failed")
     notif = models.Notification(
         tenant_id=tid,
