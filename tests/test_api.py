@@ -228,7 +228,14 @@ ck(lkauth.get("mock"), True, "auth mock=true")
 ck("mock-connect" in lkauth.get("auth_url", ""), True, "auth_url → mock-connect")
 
 print("=== 22. LinkedIn mock-connect (crée connexion factice) + status ===")
-s, _ = call("GET", "/api/tenants/tnt-demo/linkedin/mock-connect")  # redirect navigateur, pas d'auth
+s, _ = call("GET", "/api/tenants/tnt-demo/linkedin/mock-connect")
+ck(s, 422, "connexion factice directe sans state refusée")
+mock_url = lkauth["auth_url"]
+s, _ = call("GET", mock_url.replace("/tnt-demo/", "/tnt-other/"))
+ck(s, 400, "state mock incompatible avec un autre tenant")
+call("GET", mock_url)
+s, _ = call("GET", mock_url)
+ck(s, 400, "rejeu du state mock refusé")
 s, lk2 = call("GET", "/api/tenants/tnt-demo/linkedin/status", tok)
 ck(lk2.get("connected"), True, "linkedin connecté (mock)")
 ck("mock" in lk2.get("member_name", "").lower(), True, "member_name = profil mock")
@@ -353,9 +360,9 @@ ck(s, 403, "non-member → 403 sur CRM tnt-demo")
 
 # ─── P12 LinkedIn → CRM sync (38-44) : mock-connect, sync, dédup, historique, 409, RBAC ─
 print("=== 38. LinkedIn mock-connect (tnt-demo) ===")
-# mock-connect n'a pas d'auth (P10) + redirige → call suit le redirect (HTML, non parsable).
-# On l'invoque pour l'effet de bord (crée LinkedInConnection) puis on vérifie /status.
-call("GET", "/api/tenants/tnt-demo/linkedin/mock-connect")
+# Obtenir un nouveau state à usage unique avant la navigation du navigateur.
+s, auth = call("GET", "/api/tenants/tnt-demo/linkedin/auth", tok)
+call("GET", auth["auth_url"])
 s, st = call("GET", "/api/tenants/tnt-demo/linkedin/status", tok)
 ck(s, 200, "linkedin status 200")
 ck(st.get("connected"), True, "linkedin connected après mock-connect")
