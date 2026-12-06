@@ -294,10 +294,13 @@ async function showDetail(sid){
         <button class="btn" onclick="enrollSegment('${sid}')">Enrôler le segment</button>
       </div>
       <h3 style="margin-top:16px">Enrollments (${enrs.length})</h3>
-      ${enrs.length ? `<table><thead><tr><th>Contact</th><th>Step</th><th>Statut</th><th>Prochaine étape</th><th>Complété</th></tr></thead>
+      ${enrs.length ? `<table><thead><tr><th>Contact</th><th>Step</th><th>Statut</th><th>Prochaine étape</th><th>Complété</th><th>Décision</th></tr></thead>
         <tbody>${enrs.map(e => `<tr><td>${esc(e.contact_id)}</td><td class="num">${e.current_step_order}</td>
           <td><span class="badge ${e.status}">${esc(e.status)}</span></td>
-          <td>${fmtDate(e.next_step_at)}</td><td>${fmtDate(e.completed_at)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Aucun enrollment.</div>'}
+          <td>${fmtDate(e.next_step_at)}</td><td>${fmtDate(e.completed_at)}</td>
+          <td>${e.status === 'processing' ? `<button class="btn sec" onclick="resolveDelivery('${sid}','${e.id}','mark_delivered')">Marquer livré</button>
+            <button class="btn sec" onclick="resolveDelivery('${sid}','${e.id}','retry_after_review')">Réessayer</button>
+            <button class="btn sec" onclick="resolveDelivery('${sid}','${e.id}','pause')">Suspendre</button>` : '—'}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Aucun enrollment.</div>'}
       <div style="margin-top:14px"><button class="btn sec" onclick="document.getElementById('detail').style.display='none'">← Retour à la liste</button></div>
     </div>`;
   loadSegmentsForEnroll();
@@ -316,6 +319,24 @@ async function processNow(sid){
   const {status, data} = await api('POST', '/tenants/' + TID + '/crm/sequences/' + sid + '/process');
   if(status !== 200){ alert('Process échoué : ' + status); return; }
   alert('Passe scheduler : ' + (data.processed||0) + ' traité(s), ' + (data.sent||0) + ' envoyé(s), ' + (data.completed||0) + ' complété(s).');
+  showDetail(sid);
+}
+
+async function resolveDelivery(sid, eid, action){
+  const labels = {
+    mark_delivered: 'confirmer que le message a été livré et avancer la séquence',
+    retry_after_review: 'autoriser une nouvelle tentative après vérification',
+    pause: 'suspendre cette inscription',
+  };
+  if(!confirm('Voulez-vous ' + labels[action] + ' ?')) return;
+  const note = action === 'pause' ? (prompt('Motif de la suspension :', '') || '') : '';
+  const {status, data} = await api(
+    'POST',
+    '/tenants/' + TID + '/crm/sequences/' + sid + '/enrollments/' + eid + '/resolve',
+    {action, note},
+  );
+  if(status !== 200){ alert('Décision impossible : ' + (data?.detail || status)); return; }
+  RP.toast('Décision enregistrée et auditée.', 'success');
   showDetail(sid);
 }
 

@@ -8,6 +8,7 @@ Routes (préfixe /api, scopées par tenant via get_tenant) :
   DELETE /tenants/{tid}/crm/sequences/{sid}             → supprime (cascade steps + enrollments) (crm.manage)
   POST   /tenants/{tid}/crm/sequences/{sid}/enroll      → enrôle un contact (crm.manage, 409 si déjà active)
   GET    /tenants/{tid}/crm/sequences/{sid}/enrollments → liste enrollments (filtre status, tout membre)
+  POST   /tenants/{tid}/crm/sequences/{sid}/enrollments/{eid}/resolve → décision sur envoi incertain
   POST   /tenants/{tid}/crm/sequences/{sid}/process     → trigger manuel process_sequence (crm.manage, admin/test)
   GET    /tenants/{tid}/crm/sequences/{sid}/stats       → counts par statut d'enrollment (tout membre)
 
@@ -481,6 +482,94 @@ def list_enrollments(
         q = q.filter_by(status=status_filter)
     enrs = q.order_by(models.SequenceEnrollment.enrolled_at.desc()).all()
     return [_enr_to_out(e) for e in enrs]
+
+
+@router.post(
+    "/tenants/{tid}/crm/sequences/{sid}/enrollments/{eid}/resolve",
+    response_model=schemas.SequenceEnrollmentOut,
+)
+def resolve_processing_enrollment(
+    tid: str,
+    sid: str,
+    eid: str,
+    payload: schemas.SequenceRecoveryRequest,
+    db: Session = Depends(get_db),
+    _t: models.Tenant = Depends(get_tenant),
+    membership=Depends(require_permission("crm.manage")),
+):
+    """Décision explicite sur une étape réservée dont la livraison doit être vérifiée."""
+    seq = db.query(models.EmailSequence).filter_by(tenant_id=tid, id=sid).first()
+    if not seq:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Séquence introuvable.")
+    enrollment = (
+        db.query(models.SequenceEnrollment)
+        .filter_by(id=eid, sequence_id=sid)
+        .with_for_update()
+        .first()
+    )
+    if not enrollment:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Enrollment introuvable.")
+    if enrollment.status != "processing":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Seul un envoi en cours de vérification peut être résolu.")
+
+    step = db.query(models.SequenceStep).filter_by(
+        sequence_id=sid,
+        step_order=enrollment.current_step_order,
+    ).first()
+    now = datetime.utcnow()
+    if payload.action == "mark_delivered":
+        if not step:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Étape courante introuvable.")
+        next_step = db.query(models.SequenceStep).filter_by(
+            sequence_id=sid,
+            step_order=step.step_order + 1,
+        ).first()
+        enrollment.error_detail = None
+        if next_step:
+            enrollment.status = "active"
+            enrollment.current_step_order = next_step.step_order
+            enrollment.next_step_at = now + timedelta(days=next_step.delay_days)
+        else:
+            enrollment.status = "completed"
+            enrollment.completed_at = now
+        emit_event(
+            db,
+            tenant_id=tid,
+            event="sequence.step_completed",
+            payload={
+                "enrollment_id": enrollment.id,
+                "tenant_id": tid,
+                "sequence_id": sid,
+                "contact_id": enrollment.contact_id,
+                "step_order": step.step_order,
+                "template_id": step.template_id,
+                "completed": enrollment.status == "completed",
+                "resolved_after_review": True,
+            },
+        )
+    elif payload.action == "retry_after_review":
+        if not step:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Étape courante introuvable.")
+        enrollment.status = "active"
+        enrollment.next_step_at = now
+        enrollment.error_detail = "Nouvelle tentative approuvée après vérification humaine."
+    else:
+        enrollment.status = "paused"
+        enrollment.error_detail = payload.note or "Envoi suspendu après vérification humaine."
+
+    log_audit(
+        db,
+        tenant_id=tid,
+        actor_user_id=membership.user_id,
+        actor_name=membership.name,
+        action="crm.sequence_delivery.resolve",
+        target_type="sequence_enrollment",
+        target_id=enrollment.id,
+        detail={"sequence_id": sid, "decision": payload.action, "note": payload.note},
+    )
+    db.commit()
+    db.refresh(enrollment)
+    return _enr_to_out(enrollment)
 
 
 @router.post("/tenants/{tid}/crm/sequences/{sid}/process", response_model=schemas.SequenceProcessResult)

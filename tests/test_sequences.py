@@ -44,6 +44,7 @@ print("=== Router sequences.py (P15 + P86 templates) ===")
 rt = read("backend/app/routers/sequences.py")
 for path in ["/crm/sequences", "/crm/sequences/{sid}", "/crm/sequences/{sid}/enroll",
              "/crm/sequences/{sid}/enrollments", "/crm/sequences/{sid}/process",
+             "/crm/sequences/{sid}/enrollments/{eid}/resolve",
              "/crm/sequences/{sid}/stats", "/crm/sequences/templates",
              "/crm/sequences/templates/{tpl_id}/clone"]:
     ck(path in rt, True, f"endpoint path {path}")
@@ -55,7 +56,8 @@ ck("from ..sequence_templates import" in rt, True, "import sequence_templates mo
 ck('require_permission("crm.manage")' in rt and rt.count('require_permission("crm.manage")') >= 6, True, "≥6 writes RBAC crm.manage (create/update/delete/enroll/process/clone — P86)")
 ck("get_tenant" in rt, True, "get_tenant sur reads (list/detail/enrollments/stats/templates)")
 for action in ["crm.sequence_create", "crm.sequence_update", "crm.sequence_delete",
-               "crm.sequence_enroll", "crm.sequence_process", "crm.sequence_template_clone"]:
+               "crm.sequence_enroll", "crm.sequence_process", "crm.sequence_template_clone",
+               "crm.sequence_delivery.resolve"]:
     ck(action in rt, True, f"audit {action}")
 ck("step_order" in rt, True, "step_order (évite le mot-clé SQL réservé `order`)")
 ck("SequenceStep.step_order.asc" in rt, True, "steps triés par step_order asc")

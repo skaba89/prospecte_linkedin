@@ -1,7 +1,7 @@
 """Schémas Pydantic (validation + sérialisation)."""
 
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -921,6 +921,13 @@ class SequenceEnrollmentOut(BaseModel):
     next_step_at: datetime
     completed_at: datetime | None = None
     error_detail: str | None = None
+
+
+class SequenceRecoveryRequest(BaseModel):
+    """Décision humaine après une livraison dont le résultat est incertain."""
+
+    action: Literal["mark_delivered", "retry_after_review", "pause"]
+    note: str = Field(default="", max_length=500)
 
 
 class SequenceProcessResult(BaseModel):
