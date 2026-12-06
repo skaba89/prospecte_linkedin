@@ -68,17 +68,17 @@ def _is_mock() -> bool:
 
 
 # ---- State OAuth (anti-CSRF + anti-rejeu, P10.3) ----
-def _state_for(db: Session, tid: str) -> str:
+def _state_for(db: Session, tid: str, *, mock: bool = False) -> str:
     """JWT signé {tid, nonce, exp court} + nonce à usage unique persisté (oauth_states)."""
     nonce = secrets.token_urlsafe(24)
     exp = datetime.utcnow() + timedelta(minutes=10)
     db.add(models.OAuthState(tenant_id=tid, nonce=nonce, expires_at=exp, used=False))
     db.commit()
-    return security.jwt.encode({"tid": tid, "nonce": nonce, "exp": exp},
+    return security.jwt.encode({"tid": tid, "nonce": nonce, "exp": exp, "linkedin_mock": mock},
                                settings.jwt_secret, algorithm=settings.jwt_algo)
 
 
-def _verify_state(state: str, db: Session) -> str:
+def _verify_state(state: str, db: Session, *, mock_tenant_id: str | None = None) -> str:
     """Valide signature + nonce (existant, non utilisé, non expiré) → marque utilisé (anti-rejeu)."""
     try:
         payload = security.jwt.decode(state, settings.jwt_secret, algorithms=[settings.jwt_algo])
@@ -87,14 +87,20 @@ def _verify_state(state: str, db: Session) -> str:
     tid, nonce = payload.get("tid"), payload.get("nonce")
     if not tid or not nonce:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "State OAuth incomplet")
-    row = db.query(models.OAuthState).filter_by(nonce=nonce).first()
+    expected_mock = mock_tenant_id is not None
+    if payload.get("linkedin_mock", False) is not expected_mock or (expected_mock and tid != mock_tenant_id):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "State OAuth incompatible avec cette connexion")
+    nonce_query = db.query(models.OAuthState).filter_by(nonce=nonce, tenant_id=tid)
+    row = nonce_query.first()
     if not row:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "State OAuth inconnu (rejeu bloqué)")
     if row.used:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "State OAuth déjà utilisé (rejeu bloqué)")
     if row.expires_at and row.expires_at < datetime.utcnow():
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "State OAuth expiré")
-    row.used = True
+    claimed = nonce_query.filter_by(used=False).update({"used": True}, synchronize_session=False)
+    if not claimed:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "State OAuth déjà utilisé (rejeu bloqué)")
     db.commit()
     return tid
 
@@ -240,7 +246,9 @@ def linkedin_auth(tid: str, db: Session = Depends(get_db),
     """Démarre l'OAuth LinkedIn : renvoie l'URL d'autorisation (state signé + nonce single-use)."""
     if _is_mock():
         return schemas.LinkedInAuthUrl(
-            auth_url=f"/api/tenants/{tid}/linkedin/mock-connect", mock=True)
+            auth_url=f"/api/tenants/{tid}/linkedin/mock-connect?state={_state_for(db, tid, mock=True)}",
+            mock=True,
+        )
     params = {"response_type": "code", "client_id": settings.linkedin_client_id,
               "redirect_uri": settings.linkedin_redirect_uri, "scope": _SCOPES,
               "state": _state_for(db, tid)}
@@ -249,13 +257,14 @@ def linkedin_auth(tid: str, db: Session = Depends(get_db),
 
 
 @router.get("/tenants/{tid}/linkedin/mock-connect")
-def linkedin_mock_connect(tid: str, db: Session = Depends(get_db)):
+def linkedin_mock_connect(tid: str, state: str, db: Session = Depends(get_db)):
     """Mode mock (dev/CI/Docker local) : crée une connexion LinkedIn factice.
     P10.4 : 403 en production RÉELLE. P73-fix : autorisé en Docker local si linkedin_mock=True explicite."""
     if settings.is_production and not settings.linkedin_mock:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Mode mock interdit en production.")
     if not _is_mock():
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Mode mock désactivé (creds LinkedIn présentes).")
+    _verify_state(state, db, mock_tenant_id=tid)
     if not db.query(models.Tenant).filter_by(id=tid).first():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Tenant introuvable")
     _upsert_connection(db, tid, token=_MOCK_TOKEN, member_id="mock-member-001",
