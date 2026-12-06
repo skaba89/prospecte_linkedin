@@ -23,10 +23,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from .. import models, schemas
-from ..sequence_templates import list_templates, get_template
 from ..audit import log_audit
 from ..database import get_db
 from ..deps import get_tenant, require_permission
+from ..sequence_templates import get_template, list_templates
 from ..services.sequences import process_sequence
 from ..services.webhooks import emit_event
 
