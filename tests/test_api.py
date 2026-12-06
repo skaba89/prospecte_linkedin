@@ -182,6 +182,32 @@ print("=== 14. RBAC isolation: pat (non-member) → 403 on tnt-demo ===")
 s, _ = call("GET", "/api/tenants/tnt-demo", ptok)
 ck(s, 403, "tenant isolation (non-member blocked)")
 
+# V03: two independent owners; test both tenant and object boundaries.
+print("=== V03. CRM cross-tenant isolation ===")
+s, isolated = call("POST", "/api/tenants", ptok, {"name": "Isolation V03", "plan": "Starter"})
+ck(s, 201, "second owner creates independent tenant")
+if s != 201:
+    sys.exit(1)
+isolated_tid = isolated["id"]
+isolated_path = f"/api/tenants/{isolated_tid}/crm/contacts"
+s, private_contact = call("POST", isolated_path, ptok, {"first_name": "Isolation", "email": "isolation-v03@example.test"})
+ck(s, 201, "second owner creates private contact")
+if s != 201:
+    sys.exit(1)
+private_id = private_contact["id"]
+ck(call("GET", isolated_path, tok)[0], 403, "first owner cannot list second tenant")
+foreign_path = f"/api/tenants/tnt-demo/crm/contacts/{private_id}"
+ck(call("GET", foreign_path, tok)[0], 404, "foreign object read blocked")
+ck(call("PATCH", foreign_path, tok, {"first_name": "Forbidden"})[0], 404, "foreign object update blocked")
+ck(call("DELETE", foreign_path, tok)[0], 404, "foreign object delete blocked")
+s, preserved = call("GET", f"{isolated_path}/{private_id}", ptok)
+ck(s, 200, "private contact still accessible to owner")
+ck(preserved.get("first_name"), "Isolation", "private contact unchanged")
+s, export, _ = call_download("/api/tenants/tnt-demo/crm/contacts/export", tok)
+ck(s, 200, "own tenant export available")
+ck(b"isolation-v03@example.test" in export, False, "foreign contact absent from CSV")
+ck(call("DELETE", f"/api/tenants/{isolated_tid}", ptok)[0], 200, "remove isolated test tenant")
+
 print("=== 15. wrong password → 401 ===")
 s, _ = call("POST", "/api/auth/login", body={"email": "demo@revpulse.io", "password": "wrong"})
 ck(s, 401, "wrong password rejected")
